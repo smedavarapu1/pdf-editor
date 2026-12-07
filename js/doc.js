@@ -10,6 +10,9 @@ export const state = {
   sources: new Map(), // id -> { id, name, bytes, doc (pdf.js), lib (pdf-lib) }
   assets: new Map(),  // id -> { dataUrl, kind: 'png' | 'jpg', w, h }
   pages: [],          // [{ id, src, index, baseRot, rot, w, h, annots: [] }]
+  forms: {},          // srcId -> { fieldName: value } (only fields the user changed)
+  fields: new Map(),  // 'srcId:pageIndex' -> form widgets from pdf.js (read-only)
+  flatten: false,     // flatten form fields on download
   selection: new Set(), // selected page ids (sidebar)
   selected: null,     // { pageId, annotId } of the selected annotation
   tool: 'select',
@@ -26,7 +29,8 @@ let past = [];
 let future = [];
 const LIMIT = 100;
 
-export const snapshot = () => JSON.stringify(state.pages);
+export const snapshot = () => JSON.stringify({ pages: state.pages, forms: state.forms });
+const restore = (s) => ({ pages: state.pages, forms: state.forms } = JSON.parse(s));
 
 export function pushSnapshot(s) {
   past.push(s);
@@ -41,14 +45,14 @@ export const checkpoint = () => pushSnapshot(snapshot());
 export function undo() {
   if (!past.length) return false;
   future.push(snapshot());
-  state.pages = JSON.parse(past.pop());
+  restore(past.pop());
   return true;
 }
 
 export function redo() {
   if (!future.length) return false;
   past.push(snapshot());
-  state.pages = JSON.parse(future.pop());
+  restore(future.pop());
   return true;
 }
 

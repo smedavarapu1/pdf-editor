@@ -3,7 +3,8 @@ import {
   state, uid, checkpoint, snapshot, pushSnapshot, undo, redo, canUndo, canRedo, resetHistory,
   totalRot, dispSize, rotatePage, findPage, findAnnot,
 } from './doc.js';
-import { loadPdfjs, enqueue, renderToCanvas } from './pdfview.js';
+import { loadPdfjs, enqueue, renderToCanvas, viewportFor } from './pdfview.js';
+import { loadFields, fieldsFor, hasForms, buildFormLayer, syncLayer } from './forms.js';
 import { buildPdf, hasUnsupportedChars } from './exporter.js';
 import { openSignatureDialog } from './signature.js';
 import { icon } from './icons.js';
@@ -63,6 +64,7 @@ async function openFiles(files, { replace = false } = {}) {
       for (let i = 0; i < doc.numPages; i++) {
         const pg = await doc.getPage(i + 1);
         const vp = pg.getViewport({ scale: 1, rotation: 0 });
+        await loadFields(id, i, pg);
         added.push({ id: uid(), src: id, index: i, baseRot: pg.rotate || 0, rot: 0, w: vp.width, h: vp.height, annots: [] });
       }
     } catch (e) {
@@ -78,6 +80,7 @@ async function openFiles(files, { replace = false } = {}) {
 
   if (replace || !state.pages.length) {
     state.pages = added;
+    state.forms = {};
     state.selection.clear();
     state.selected = null;
     resetHistory();
@@ -137,6 +140,7 @@ window.addEventListener('beforeunload', (e) => {
 function render() {
   const has = state.pages.length > 0;
   document.body.classList.toggle('has-doc', has);
+  document.body.classList.toggle('has-form', has && hasForms());
   renderThumbs();
   renderPages();
   renderToolbar();
@@ -185,14 +189,16 @@ function createPageEl(p) {
   root.dataset.pageId = p.id;
   const canvasBox = document.createElement('div');
   canvasBox.className = 'canvasbox';
+  const formLayer = document.createElement('div');
+  formLayer.className = 'formlayer';
   const layer = document.createElement('div');
   layer.className = 'layer';
   const label = document.createElement('div');
   label.className = 'pagelabel';
-  root.append(canvasBox, layer, label);
+  root.append(canvasBox, formLayer, layer, label);
   root.addEventListener('pointerdown', (e) => onPagePointerDown(e, p.id));
   pageObserver.observe(root);
-  return { root, canvasBox, layer, label, key: '', visible: false, needsPaint: false };
+  return { root, canvasBox, formLayer, layer, label, key: '', visible: false, needsPaint: false };
 }
 
 function renderPages() {
@@ -214,6 +220,7 @@ function renderPages() {
       pe.key = key;
       pe.needsPaint = true;
       if (pe.visible) paintPage(p.id);
+      if (fieldsFor(p).length) buildForms(p, pe);
     }
     if (pagesEl.children[i] !== pe.root) pagesEl.insertBefore(pe.root, pagesEl.children[i] || null);
     renderAnnots(p, pe);
@@ -235,9 +242,15 @@ function paintPage(id) {
   const key = pe.key;
   enqueue(async () => {
     if (pe.key !== key) return;
-    const canvas = await renderToCanvas(state.sources.get(p.src).doc, p.index, totalRot(p), state.zoom);
+    const canvas = await renderToCanvas(state.sources.get(p.src).doc, p.index, totalRot(p), state.zoom, { forms: true });
     if (pe.key === key) pe.canvasBox.replaceChildren(canvas);
   }).catch((e) => console.error('render failed', e));
+}
+
+async function buildForms(p, pe) {
+  const key = pe.key;
+  const vp = await viewportFor(state.sources.get(p.src).doc, p.index, totalRot(p), state.zoom);
+  if (pe.key === key) buildFormLayer(pe.formLayer, p, vp, state.zoom, renderToolbar);
 }
 
 // ---------- annotations ----------
@@ -876,6 +889,7 @@ function doUndo(redoIt = false) {
   if (state.selected && !findAnnot()) state.selected = null;
   for (const id of [...state.selection]) if (!findPage(id)) state.selection.delete(id);
   render();
+  syncLayer();
 }
 $('#undoBtn').onclick = () => doUndo();
 $('#redoBtn').onclick = () => doUndo(true);
@@ -893,7 +907,9 @@ async function save(pages, filename) {
   document.activeElement?.blur?.();
   busy(true, 'Building PDF…');
   try {
-    const bytes = await buildPdf(pages);
+    const warnings = [];
+    const bytes = await buildPdf(pages, { flatten: state.flatten, warn: (m) => warnings.push(m) });
+    if (warnings.length) toast(warnings[0] + (warnings.length > 1 ? ` (+${warnings.length - 1} more)` : ''), 6000);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const a = document.createElement('a');
     a.href = url;
@@ -911,6 +927,7 @@ async function save(pages, filename) {
   }
 }
 
+$('#flattenToggle').onchange = (e) => (state.flatten = e.target.checked);
 $('#downloadBtn').onclick = () => save(state.pages, `${baseName()}-edited.pdf`);
 
 // ======================================================================

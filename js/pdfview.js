@@ -47,8 +47,11 @@ function pump() {
   }
 }
 
-/** Render one page into a fresh canvas, `scale` CSS px per PDF point. */
-export async function renderToCanvas(doc, index, rotation, scale) {
+/**
+ * Render one page into a fresh canvas, `scale` CSS px per PDF point.
+ * With `forms`, fillable fields are left out (the app draws its own controls).
+ */
+export async function renderToCanvas(doc, index, rotation, scale, { forms = false } = {}) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const page = await doc.getPage(index + 1);
   const vp = page.getViewport({ scale: scale * dpr, rotation });
@@ -57,12 +60,17 @@ export async function renderToCanvas(doc, index, rotation, scale) {
   canvas.height = Math.max(1, Math.floor(vp.height));
   canvas.style.width = '100%';
   canvas.style.height = '100%';
-  await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  await page.render({
+    canvas,
+    canvasContext: canvas.getContext('2d'),
+    viewport: vp,
+    annotationMode: forms ? pdfjsLib.AnnotationMode.ENABLE_FORMS : pdfjsLib.AnnotationMode.ENABLE,
+  }).promise;
   return canvas;
 }
 
 /** pdf.js viewport at scale 1, used to convert display points to PDF space. */
-export async function viewportFor(doc, index, rotation) {
+export async function viewportFor(doc, index, rotation, scale = 1) {
   const page = await doc.getPage(index + 1);
-  return page.getViewport({ scale: 1, rotation });
+  return page.getViewport({ scale, rotation });
 }
