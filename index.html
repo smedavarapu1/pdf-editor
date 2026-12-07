@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Editor</title>
+  <meta name="description" content="A private PDF editor that runs entirely in your browser. Your files never leave your computer.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232f5bea'/><path d='M10 7h8l5 5v13H10z' fill='white'/><path d='M18 7v5h5' fill='%23c9d6ff'/></svg>">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo"></span>PDF Editor</div>
+
+    <div class="group">
+      <label class="btn" data-icon="folder-open" title="Open a PDF">Open<input id="openInput" type="file" accept=".pdf,application/pdf" hidden></label>
+      <label class="btn doc-only" data-icon="file-plus" title="Add pages from more PDFs (merge)">Add PDF<input id="addInput" type="file" accept=".pdf,application/pdf" multiple hidden></label>
+    </div>
+
+    <div class="group tools doc-only" role="toolbar" aria-label="Tools">
+      <button class="tbtn" data-tool="select" data-icon="pointer" title="Select and move (V)"><span>Select</span></button>
+      <button class="tbtn" data-tool="text" data-icon="type" title="Add text (T)"><span>Text</span></button>
+      <button class="tbtn" data-tool="whiteout" data-icon="eraser" title="Whiteout: cover an area in white (W)"><span>Whiteout</span></button>
+      <button class="tbtn" data-tool="highlight" data-icon="highlighter" title="Highlight an area (H)"><span>Highlight</span></button>
+      <label class="tbtn" data-icon="image" title="Add an image"><span>Image</span><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+      <button class="tbtn" id="signBtn" data-icon="signature" title="Add your signature"><span>Sign</span></button>
+    </div>
+
+    <div class="group textprops doc-only" id="textProps">
+      <select id="fontSize" title="Font size">
+        <option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>14</option><option>16</option><option>18</option><option>20</option><option>24</option><option>28</option><option>32</option><option>40</option><option>48</option><option>64</option>
+      </select>
+      <input id="fontColor" type="color" value="#111111" title="Text colour">
+      <button class="ibtn" id="boldBtn" title="Bold"></button>
+      <button class="ibtn danger" id="deleteAnnotBtn" title="Delete selected item (Del)" hidden></button>
+    </div>
+
+    <div class="group doc-only">
+      <button class="ibtn" id="undoBtn" title="Undo (Ctrl+Z)"></button>
+      <button class="ibtn" id="redoBtn" title="Redo (Ctrl+Y)"></button>
+    </div>
+
+    <div class="group zoom doc-only">
+      <button class="ibtn" id="zoomOut" title="Zoom out"></button>
+      <span id="zoomLabel">100%</span>
+      <button class="ibtn" id="zoomIn" title="Zoom in"></button>
+      <button class="ibtn" id="zoomFit" title="Fit width"></button>
+    </div>
+
+    <div class="spacer"></div>
+    <button class="btn primary doc-only" id="downloadBtn" data-icon="download" title="Download the edited PDF (Ctrl+S)">Download</button>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar doc-only">
+      <div class="sidehead">
+        <span id="selInfo">Pages</span>
+        <div class="sideactions">
+          <button class="ibtn" id="selAll" title="Select all / none"></button>
+          <button class="ibtn needs-selection" id="selRotL" title="Rotate selected left"></button>
+          <button class="ibtn needs-selection" id="selRotR" title="Rotate selected right"></button>
+          <button class="ibtn needs-selection" id="selExtract" title="Download selected pages as a new PDF"></button>
+          <button class="ibtn danger needs-selection" id="selDelete" title="Delete selected pages"></button>
+        </div>
+      </div>
+      <div id="thumbs"></div>
+      <p class="sidehint">Drag to reorder · Ctrl/Shift-click to select several</p>
+    </aside>
+
+    <main id="main">
+      <div id="pages"></div>
+      <section id="empty">
+        <div class="dropcard">
+          <div class="bigicon" data-icon="file-plus"></div>
+          <h1>Edit a PDF</h1>
+          <p>Drop PDF files here, or</p>
+          <label class="btn primary big">Choose PDF<input id="emptyOpenInput" type="file" accept=".pdf,application/pdf" hidden></label>
+          <ul class="features">
+            <li>Merge, reorder, rotate, delete and extract pages</li>
+            <li>Add text, whiteout, highlights and images</li>
+            <li>Sign with a drawn or typed signature</li>
+          </ul>
+          <p class="private" data-icon="lock">Everything happens in your browser. Your files are never uploaded.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="dropOverlay"><div>Drop PDFs to add them</div></div>
+  <div id="busy" hidden><div class="spinner"></div><span>Working…</span></div>
+  <div id="toast" role="status"></div>
+
+  <dialog id="sigDialog">
+    <div class="dlghead">
+      <h2>Add signature</h2>
+      <div class="seg">
+        <button type="button" data-sigmode="draw" class="active">Draw</button>
+        <button type="button" data-sigmode="type">Type</button>
+      </div>
+    </div>
+    <div id="sigDraw">
+      <canvas id="sigPad"></canvas>
+      <div class="sigline">Sign above</div>
+    </div>
+    <div id="sigType" hidden>
+      <input id="sigTyped" type="text" placeholder="Type your name" autocomplete="name">
+      <div id="sigFonts" class="fontrow"></div>
+    </div>
+    <div class="dlgrow">
+      <div class="colors">
+        <button type="button" class="swatch active" data-sigcolor="#0b1f5c" style="background:#0b1f5c" title="Dark blue"></button>
+        <button type="button" class="swatch" data-sigcolor="#111111" style="background:#111111" title="Black"></button>
+        <button type="button" class="swatch" data-sigcolor="#1d4ed8" style="background:#1d4ed8" title="Blue"></button>
+      </div>
+      <button type="button" class="btn ghost" id="sigClear">Clear</button>
+    </div>
+    <div id="sigSaved" hidden>
+      <div class="label">Recent</div>
+      <div class="chips"></div>
+    </div>
+    <div class="dlgfoot">
+      <button type="button" class="btn ghost" id="sigCancel">Cancel</button>
+      <button type="button" class="btn primary" id="sigInsert">Insert</button>
+    </div>
+  </dialog>
+
+  <script type="module">
+    import { icon } from './js/icons.js';
+    const set = (id, name) => document.getElementById(id).append(icon(name));
+    set('boldBtn', 'bold'); set('deleteAnnotBtn', 'trash');
+    set('undoBtn', 'undo'); set('redoBtn', 'redo');
+    set('zoomOut', 'minus'); set('zoomIn', 'plus'); set('zoomFit', 'fit');
+    set('selAll', 'check-all'); set('selRotL', 'rotate-ccw'); set('selRotR', 'rotate-cw');
+    set('selExtract', 'file-down'); set('selDelete', 'trash');
+  </script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
